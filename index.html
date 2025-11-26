@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Planificador de Actividades Parroquiales 2026</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+
+<body>
+  <div class="planner-app">
+    <!-- ENCABEZADO -->
+    <header class="planner-header">
+      <div class="planner-header-left">
+        <img id="parishLogo" src="logo.png" alt="Logo parroquia" class="parish-logo" />
+        <div>
+          <h1 id="parishName">PARROQUIA SANTA GEMA GALGANI</h1>
+          <h2 id="plannerTitle">PLANIFICADOR DE ACTIVIDADES PARROQUIALES</h2>
+        </div>
+      </div>
+
+      <div class="planner-header-right">
+        <div class="month-label">ACTIVIDADES DE</div>
+        <div id="monthYear" class="month-year-big">ENERO 2026</div>
+        <div class="month-nav">
+          <button id="prevMonth" class="nav-btn">&#9664;</button>
+          <button id="nextMonth" class="nav-btn">&#9654;</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- CALENDARIO + PANEL -->
+    <main class="planner-main">
+      <!-- CALENDARIO -->
+      <section class="calendar-wrapper">
+        <div class="weekdays-row">
+          <div class="weekday" data-short="LUN">LUNES</div>
+          <div class="weekday" data-short="MAR">MARTES</div>
+          <div class="weekday" data-short="MIÉ">MIÉRCOLES</div>
+          <div class="weekday" data-short="JUE">JUEVES</div>
+          <div class="weekday" data-short="VIE">VIERNES</div>
+          <div class="weekday" data-short="SAB">SÁBADO</div>
+          <div class="weekday" data-short="DOM">DOMINGO</div>
+        </div>
+
+        <div id="calendar" class="calendar-grid"></div>
+      </section>
+
+      <!-- PANEL DERECHA -->
+      <section class="editor-panel">
+        <h3 id="selectedDateLabel">Selecciona un día</h3>
+
+        <form id="eventForm" class="event-form">
+          <label>
+            Hora (ej: 7:00 p.m.)
+            <input type="text" id="eventTime" placeholder="7:00 p.m." />
+          </label>
+
+          <label>
+            Actividad (obligatorio)
+            <input type="text" id="eventTitle" required placeholder="Reunión, retiro, catequesis …" />
+          </label>
+
+          <div class="color-row">
+            <label for="eventColor">Color del evento</label>
+            <input
+              type="color"
+              id="eventColor"
+              value="#E0F2FE"
+            >
+          </div>
+
+          <!-- Repetición -->
+          <label>
+            Repetición
+            <select id="eventRepeat">
+              <option value="none" selected>No repetir</option>
+              <option value="monthly">Cada mes este mismo día</option>
+              <option value="custom">Fechas específicas …</option>
+            </select>
+          </label>
+
+          <label id="eventCustomDatesLabel" class="repeat-custom" style="display:none;">
+            Fechas específicas (dd/mm, separadas por coma)
+            <input
+              type="text"
+              id="eventCustomDates"
+              placeholder="10/01, 24/03, 15/08"
+            />
+          </label>
+
+          <label>
+            Descripción 
+            <textarea id="eventDescription" rows="3"
+              placeholder="Escribir el detalle (solo se verá aquí a la derecha) …"></textarea>
+          </label>
+
+          <button type="submit" class="primary-btn" id="saveBtn">
+            Guardar en este día
+          </button>
+
+          <button type="button" class="danger-btn" id="deleteAllForDay">
+            Borrar todas las actividades de este día
+          </button>
+        </form>
+
+        <ul id="eventList" class="event-list"></ul>
+      </section>
+    </main>
+
+    <footer class="footer-note">
+      Los datos se guardan automáticamente en la nube (Firestore) y se comparten entre dispositivos. Año fijo: 2026.
+    </footer>
+  </div>
+
+  <script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+  import {
+    getFirestore,
+    collection,
+    getDocs,
+    doc,
+    setDoc,
+    deleteDoc
+  } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+  // CONFIGURACIÓN FIREBASE
+  const firebaseConfig = {
+    apiKey: "AIzaSyAfoR8QwcFl3P6HRzy_MOS_jpXOlBgyN8M",
+    authDomain: "calendario-ea0b9.firebaseapp.com",
+    projectId: "calendario-ea0b9",
+    storageBucket: "calendario-ea0b9.firebasestorage.app",
+    messagingSenderId: "29730670552",
+    appId: "1:29730670552:web:557e35edad46ac3bb414ad"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getFirestore(app);
+  const eventsCollection = collection(db, "events2026");
+
+  // dateKey (YYYY-MM-DD) -> [ { title, time, description, color, seriesId } ]
+  let events = {};
+
+  // ===== Firestore =====
+  async function loadAllEventsOnce() {
+    try {
+      const snapshot = await getDocs(eventsCollection);
+      const map = {};
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data();
+        const arr = data.events || [];
+        // Aseguramos que siempre tengan seriesId (aunque sea null)
+        map[docSnap.id] = arr.map(ev => ({
+          title: ev.title || "",
+          time: ev.time || "",
+          description: ev.description || "",
+          color: ev.color || "#E0F2FE",
+          seriesId: ev.seriesId || null
+        }));
+      });
+      events = map;
+    } catch (err) {
+      console.error("Error cargando eventos de Firestore:", err);
+      events = {};
+    }
+  }
+
+  async function persistEventsForDate(dateKey) {
+    const dayEvents = events[dateKey] || [];
+    const docRef = doc(eventsCollection, dateKey);
+    try {
+      if (dayEvents.length === 0) {
+        await deleteDoc(docRef).catch(() => {});
+      } else {
+        await setDoc(docRef, { events: dayEvents });
+      }
+    } catch (err) {
+      console.error("Error guardando eventos en Firestore:", err);
+    }
+  }
+
+  // ===== Config calendario =====
+  const CONFIG = {
+    logoUrl: "images/logo.png",
+    parishName: "PARROQUIA SANTA GEMA GALGANI",
+    plannerTitle: "PLANIFICADOR DE ACTIVIDADES PARROQUIALES",
+    year: 2026
+  };
+  const MIN_YEAR = CONFIG.year;
+  const MAX_YEAR = CONFIG.year;
+
+  // DOM
+  const monthYearEl = document.getElementById("monthYear");
+  const calendarEl = document.getElementById("calendar");
+  const prevMonthBtn = document.getElementById("prevMonth");
+  const nextMonthBtn = document.getElementById("nextMonth");
+
+  const selectedDateLabel = document.getElementById("selectedDateLabel");
+  const eventForm = document.getElementById("eventForm");
+  const eventTimeInput = document.getElementById("eventTime");
+  const eventTitleInput = document.getElementById("eventTitle");
+  const eventDescriptionInput = document.getElementById("eventDescription");
+  const eventColorInput = document.getElementById("eventColor");
+  const eventRepeatInput = document.getElementById("eventRepeat");
+  const eventCustomDatesInput = document.getElementById("eventCustomDates");
+  const eventCustomDatesLabel = document.getElementById("eventCustomDatesLabel");
+  const deleteAllForDayBtn = document.getElementById("deleteAllForDay");
+  const eventListEl = document.getElementById("eventList");
+  const saveBtn = document.getElementById("saveBtn");
+
+  // Estado
+  let editingIndex = null;
+  let editingSeriesId = null;
+  let currentYear = CONFIG.year;
+  let currentMonth = 0;
+  const today = new Date();
+  let selectedDate = formatDateKey(new Date(CONFIG.year, 0, 1));
+
+  // Header fijo
+  document.getElementById("parishLogo").src = CONFIG.logoUrl;
+  document.getElementById("parishName").textContent = CONFIG.parishName;
+  document.getElementById("plannerTitle").textContent = CONFIG.plannerTitle;
+
+  // ===== Utilidades fecha =====
+  function getMonthName(monthIndex) {
+    const months = [
+      "Enero","Febrero","Marzo","Abril","Mayo","Junio",
+      "Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"
+    ];
+    return months[monthIndex];
+  }
+
+  function formatDateKey(dateObj) {
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+    const d = String(dateObj.getDate()).padStart(2, "0");
+    return y + "-" + m + "-" + d;
+  }
+
+  function formatDateKeyParts(year, month, day) {
+    const m = String(month + 1).padStart(2, "0");
+    const d = String(day).padStart(2, "0");
+    return year + "-" + m + "-" + d;
+  }
+
+  function formatDateForLabel(dateKey) {
+    const [y, m, d] = dateKey.split("-");
+    const day = parseInt(d, 10);
+    const monthIndex = parseInt(m, 10) - 1;
+    return day + " de " + getMonthName(monthIndex) + " " + y;
+  }
+
+  function generateSeriesId() {
+    return "S" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  }
+
+  // ===== Formulario =====
+  function resetForm() {
+    eventTitleInput.value = "";
+    eventTimeInput.value = "";
+    eventDescriptionInput.value = "";
+    eventColorInput.value = "#E0F2FE";
+    eventRepeatInput.value = "none";
+    eventCustomDatesInput.value = "";
+    eventCustomDatesLabel.style.display = "none";
+    editingIndex = null;
+    editingSeriesId = null;
+    saveBtn.textContent = "Guardar en este día";
+  }
+
+  eventRepeatInput.addEventListener("change", () => {
+    if (eventRepeatInput.value === "custom") {
+      eventCustomDatesLabel.style.display = "flex";
+    } else {
+      eventCustomDatesLabel.style.display = "none";
+      eventCustomDatesInput.value = "";
+    }
+  });
+
+  // ===== Render calendario =====
+  function renderCalendar() {
+    calendarEl.innerHTML = "";
+
+    const firstDayOfMonth = new Date(currentYear, currentMonth, 1);
+    const lastDayOfMonth = new Date(currentYear, currentMonth + 1, 0);
+    const startWeekday = (firstDayOfMonth.getDay() + 6) % 7; // lunes = 0
+    const daysInMonth = lastDayOfMonth.getDate();
+
+    monthYearEl.textContent =
+      getMonthName(currentMonth).toUpperCase() + " " + currentYear;
+
+    // Huecos antes del día 1
+    for (let i = 0; i < startWeekday; i++) {
+      const emptyCell = document.createElement("div");
+      emptyCell.className = "day-cell empty";
+      calendarEl.appendChild(emptyCell);
+    }
+
+    // Días
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dateKey = formatDateKeyParts(currentYear, currentMonth, day);
+      const cell = document.createElement("div");
+      cell.className = "day-cell";
+      cell.dataset.date = dateKey;
+
+      const header = document.createElement("div");
+      header.className = "day-header";
+
+      const numberSpan = document.createElement("span");
+      numberSpan.className = "day-number";
+      numberSpan.textContent = day;
+      header.appendChild(numberSpan);
+      cell.appendChild(header);
+
+      if (dateKey === formatDateKey(today)) cell.classList.add("today");
+      if (dateKey === selectedDate) cell.classList.add("selected");
+
+      const dayEvents = (events[dateKey] || []).slice();
+      if (dayEvents.length > 0) {
+        const list = document.createElement("ul");
+        list.className = "day-events";
+        dayEvents
+          .slice()
+          .sort((a, b) => (a.time || "").localeCompare(b.time || ""))
+          .forEach((ev) => {
+            const li = document.createElement("li");
+            const timeText = ev.time ? ev.time + " - " : "";
+            li.textContent = timeText + ev.title;
+            li.style.backgroundColor = ev.color || "#E0F2FE";
+            list.appendChild(li);
+          });
+        cell.appendChild(list);
+      }
+
+      cell.addEventListener("click", () => {
+        selectedDate = dateKey;
+        resetForm();
+        renderCalendar();
+        renderEventList();
+      });
+
+      calendarEl.appendChild(cell);
+    }
+  }
+
+  // ===== Lista de eventos del día =====
+  function renderEventList() {
+    const dayEvents = events[selectedDate] || [];
+
+    selectedDateLabel.textContent =
+      "Día seleccionado: " + formatDateForLabel(selectedDate);
+
+    eventListEl.innerHTML = "";
+
+    if (dayEvents.length === 0) {
+      const li = document.createElement("li");
+      li.className = "empty-msg";
+      li.textContent = "No hay actividades registradas para este día.";
+      eventListEl.appendChild(li);
+      return;
+    }
+
+    dayEvents
+      .slice()
+      .sort((a, b) => (a.time || "").localeCompare(b.time || ""))
+      .forEach((event, index) => {
+        const li = document.createElement("li");
+        li.className = "event-item";
+        li.style.backgroundColor = event.color || "#E0F2FE";
+
+        const row1 = document.createElement("div");
+        row1.className = "event-row1";
+        row1.textContent =
+          (event.time || "Sin hora") + " — " + event.title;
+
+        const row2 = document.createElement("div");
+        row2.className = "event-row2";
+        row2.textContent = event.description || "";
+
+        const buttonsRow = document.createElement("div");
+        buttonsRow.className = "event-buttons-row";
+
+        const editBtn = document.createElement("button");
+        editBtn.className = "small-edit-btn";
+        editBtn.textContent = "Editar";
+        editBtn.addEventListener("click", () => {
+          editingIndex = index;
+          editingSeriesId = event.seriesId || null;
+          eventTimeInput.value = event.time || "";
+          eventTitleInput.value = event.title || "";
+          eventDescriptionInput.value = event.description || "";
+          eventColorInput.value = event.color || "#E0F2FE";
+          eventRepeatInput.value = "none";
+          eventCustomDatesInput.value = "";
+          eventCustomDatesLabel.style.display = "none";
+          saveBtn.textContent = "Actualizar actividad";
+        });
+
+                const deleteBtn = document.createElement("button");
+        deleteBtn.className = "small-danger-btn";
+        deleteBtn.textContent = "Borrar";
+        deleteBtn.addEventListener("click", async () => {
+          const seriesId = event.seriesId || null;
+
+          // Caso 1: evento pertenece a una serie repetitiva
+          if (seriesId) {
+            const borrarTodas = confirm(
+              "Este evento forma parte de una serie repetitiva.\n\nAceptar = borrar TODAS las repeticiones.\nCancelar = borrar solo este día."
+            );
+
+            if (borrarTodas) {
+              // Borrar TODAS las repeticiones de la serie
+              const datesToUpdate = new Set();
+
+              for (const dateKey of Object.keys(events)) {
+                const list = events[dateKey];
+                if (!list || list.length === 0) continue;
+
+                const beforeLen = list.length;
+                const filtered = list.filter(ev => ev.seriesId !== seriesId);
+
+                if (filtered.length === 0) {
+                  delete events[dateKey];
+                } else {
+                  events[dateKey] = filtered;
+                }
+
+                if (filtered.length !== beforeLen) {
+                  datesToUpdate.add(dateKey);
+                }
+              }
+
+              // Guardar cambios en Firestore
+              for (const key of datesToUpdate) {
+                await persistEventsForDate(key);
+              }
+            } else {
+              // Borrar SOLO este día
+              const list = events[selectedDate] || [];
+              list.splice(index, 1);
+              if (list.length === 0) {
+                delete events[selectedDate];
+              } else {
+                events[selectedDate] = list;
+              }
+              await persistEventsForDate(selectedDate);
+            }
+          } else {
+            // Caso 2: evento normal (sin serieId)
+            const list = events[selectedDate] || [];
+            list.splice(index, 1);
+            if (list.length === 0) {
+              delete events[selectedDate];
+            } else {
+              events[selectedDate] = list;
+            }
+            await persistEventsForDate(selectedDate);
+          }
+
+          // En todos los casos volvemos a pintar
+          resetForm();
+          renderCalendar();
+          renderEventList();
+        });
+
+
+        buttonsRow.appendChild(editBtn);
+        buttonsRow.appendChild(deleteBtn);
+
+        li.appendChild(row1);
+        if (event.description) li.appendChild(row2);
+        li.appendChild(buttonsRow);
+        eventListEl.appendChild(li);
+      });
+  }
+
+  // ===== Navegación meses =====
+  prevMonthBtn.addEventListener("click", () => {
+    if (currentYear === MIN_YEAR && currentMonth === 0) return;
+    currentMonth--;
+    if (currentMonth < 0) {
+      currentMonth = 11;
+      currentYear--;
+    }
+    resetForm();
+    renderCalendar();
+    renderEventList();
+  });
+
+  nextMonthBtn.addEventListener("click", () => {
+    if (currentYear === MAX_YEAR && currentMonth === 11) return;
+    currentMonth++;
+    if (currentMonth > 11) {
+      currentMonth = 0;
+      currentYear++;
+    }
+    resetForm();
+    renderCalendar();
+    renderEventList();
+  });
+
+  // ===== Guardar evento (crear / editar / repetir) =====
+  eventForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+
+    const title = eventTitleInput.value.trim();
+    const time = eventTimeInput.value.trim();
+    const description = eventDescriptionInput.value.trim();
+    const color = eventColorInput.value || "#E0F2FE";
+    const repeat = eventRepeatInput.value;
+    const customDatesRaw = eventCustomDatesInput.value.trim();
+
+    if (!title) return;
+
+    if (!events[selectedDate]) events[selectedDate] = [];
+
+    // Determinar seriesId
+    let seriesId = editingSeriesId;
+    if (!seriesId && repeat !== "none") {
+      seriesId = generateSeriesId();
+    }
+
+    const baseEvent = {
+      title,
+      time,
+      description,
+      color,
+      seriesId: seriesId || null
+    };
+
+    // Actualizar / crear en el día seleccionado
+    if (editingIndex !== null) {
+      events[selectedDate][editingIndex] = baseEvent;
+    } else {
+      events[selectedDate].push(baseEvent);
+    }
+
+    const [yearStr, monthStr, dayStr] = selectedDate.split("-");
+    const year = parseInt(yearStr, 10);
+    const selectedDay = parseInt(dayStr, 10);
+
+    const datesToPersist = new Set();
+    datesToPersist.add(selectedDate);
+
+    // Crear copias según repetición (nuevas fechas)
+    if (seriesId && repeat === "monthly") {
+      for (let month = 0; month < 12; month++) {
+        const d = new Date(year, month, selectedDay);
+        if (d.getFullYear() !== year || d.getMonth() !== month) continue;
+        const key = formatDateKeyParts(year, month, selectedDay);
+        if (!events[key]) events[key] = [];
+        const idx = events[key].findIndex(ev => ev.seriesId === seriesId);
+        if (idx !== -1) {
+          events[key][idx] = { ...baseEvent };
+        } else {
+          events[key].push({ ...baseEvent });
+        }
+        datesToPersist.add(key);
+      }
+    } else if (seriesId && repeat === "custom" && customDatesRaw) {
+      const parts = customDatesRaw.split(",");
+      for (const part of parts) {
+        const trimmed = part.trim();
+        if (!trimmed) continue;
+        const match = trimmed.match(/^(\d{1,2})\/(\d{1,2})$/);
+        if (!match) continue;
+        const day = parseInt(match[1], 10);
+        const month = parseInt(match[2], 10) - 1;
+        const d = new Date(year, month, day);
+        if (d.getFullYear() !== year || d.getMonth() !== month) continue;
+        const key = formatDateKeyParts(year, month, day);
+        if (!events[key]) events[key] = [];
+        const idx = events[key].findIndex(ev => ev.seriesId === seriesId);
+        if (idx !== -1) {
+          events[key][idx] = { ...baseEvent };
+        } else {
+          events[key].push({ ...baseEvent });
+        }
+        datesToPersist.add(key);
+      }
+    }
+
+    // Si el evento pertenece a una serie existente,
+    // actualizar TODAS las repeticiones con los nuevos datos (color, título, etc.)
+    if (seriesId) {
+      for (const dateKey of Object.keys(events)) {
+        events[dateKey] = events[dateKey].map(ev =>
+          ev.seriesId === seriesId ? { ...baseEvent } : ev
+        );
+        datesToPersist.add(dateKey);
+      }
+    }
+
+    // Guardar en Firestore todas las fechas tocadas
+    for (const key of datesToPersist) {
+      await persistEventsForDate(key);
+    }
+
+    resetForm();
+    renderCalendar();
+    renderEventList();
+  });
+
+  // Borrar todas las actividades de un día (botón rojo grande)
+  deleteAllForDayBtn.addEventListener("click", async () => {
+    if (!events[selectedDate] || events[selectedDate].length === 0) return;
+    if (!confirm("¿Borrar TODAS las actividades de este día?")) return;
+
+    delete events[selectedDate];
+    await persistEventsForDate(selectedDate);
+    resetForm();
+    renderCalendar();
+    renderEventList();
+  });
+
+  // INIT
+  (async function init() {
+    await loadAllEventsOnce();
+    selectedDateLabel.textContent =
+      "Día seleccionado: " + formatDateForLabel(selectedDate);
+    renderCalendar();
+    renderEventList();
+  })();
+</script>
+
+</body>
+</html>
